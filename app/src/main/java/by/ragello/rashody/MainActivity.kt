@@ -1,5 +1,6 @@
 package by.ragello.rashody
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -9,13 +10,20 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : Activity() {
+    private val settings by lazy { getSharedPreferences("bank_notification_settings", MODE_PRIVATE) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(Button(this).apply {
+            text = "Выбрать приложение Беларусбанк"
+            setOnClickListener { chooseBankApp() }
+        })
         root.addView(Button(this).apply {
             text = "Разрешить чтение уведомлений"
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
@@ -35,6 +43,29 @@ class MainActivity : Activity() {
         root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
+
+    private fun chooseBankApp() {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(intent, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "Не удалось получить список приложений", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = apps.map { it.second }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Выбери приложение, от которого приходят банковские SMS/push")
+            .setItems(labels) { _, which ->
+                val (pkg, label) = apps[which]
+                settings.edit().putString("source_package", pkg).apply()
+                Toast.makeText(this, "Источник уведомлений: $label", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
     inner class BankQueueBridge {
         @JavascriptInterface fun getPendingBankOperations(): String = BankQueueStore(this@MainActivity).pendingJson()
         @JavascriptInterface fun markBankOperationSynced(id: String) { BankQueueStore(this@MainActivity).markSynced(id) }
