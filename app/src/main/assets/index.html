@@ -330,23 +330,32 @@ function save(){
 function change(fn){fn();save();render()}
 const bankCollection=()=>collection(db,"users",user.uid,"bankOperations");
 function bankDateToIso(d){const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(d||"");return m?m[3]+"-"+m[2]+"-"+m[1]:today()}
+function bankDiag(message){try{if(window.BankQueue&&typeof BankQueue.logDiagnostic==="function")BankQueue.logDiagnostic(message)}catch(e){}}
 async function syncNativeBankQueue(){
- if(!user||!window.BankQueue||typeof BankQueue.getPendingBankOperations!=="function")return;
- let items=[];try{items=JSON.parse(BankQueue.getPendingBankOperations()||"[]")}catch(e){console.warn(e);return}
+ if(!user||!window.BankQueue||typeof BankQueue.getPendingBankOperations!=="function"){bankDiag("Синхронизация пропущена: нет авторизации или Android-моста");return}
+ let items=[];
+ try{items=JSON.parse(BankQueue.getPendingBankOperations()||"[]")}
+ catch(e){console.warn(e);bankDiag("Не удалось прочитать локальную очередь: "+String(e).slice(0,160));return}
+ bankDiag("Запуск синхронизации очереди; необработанных записей="+items.length);
  for(const item of items){
-  if(!item||!item.id||!["expense","income","refund"].includes(item.type))continue;
+  if(!item||!item.id||!["expense","income","refund"].includes(item.type)){bankDiag("Запись пропущена: некорректные поля или неизвестный тип");continue}
   try{
    const bankRef=doc(db,"users",user.uid,"bankOperations",String(item.id));
+   let created=false;
    await runTransaction(db,async tx=>{
     const existing=await tx.get(bankRef);
-    if(!existing.exists())tx.set(bankRef,{
-     id:String(item.id),type:item.type,amount:Number(item.amount),currency:"BYN",date:bankDateToIso(item.date),
-     time:String(item.time||""),merchant:item.merchant||"",status:item.type==="refund"?"refund":"pending",
-     source:"belarusbank",createdAt:serverTimestamp()
-    });
+    if(!existing.exists()){
+     tx.set(bankRef,{
+      id:String(item.id),type:item.type,amount:Number(item.amount),currency:"BYN",date:bankDateToIso(item.date),
+      time:String(item.time||""),merchant:item.merchant||"",status:item.type==="refund"?"refund":"pending",
+      source:"belarusbank",createdAt:serverTimestamp()
+     });
+     created=true;
+    }
    });
    BankQueue.markBankOperationSynced(String(item.id));
-  }catch(e){console.error(e);status("Не удалось синхронизировать банковские операции",true);break}
+   bankDiag("Firebase: "+(created?"операция записана":"операция уже существовала")+"; type="+item.type+"; date="+item.date+" "+item.time);
+  }catch(e){console.error(e);bankDiag("ОШИБКА Firebase sync: "+(e.code||"без кода")+" "+String(e.message||e).slice(0,180));status("Не удалось синхронизировать банковские операции",true);break}
  }
 }
 function bankRowHtml(op){
@@ -613,12 +622,16 @@ function render(){
   if(!source)setup.push('<div class="bank-setup-card"><h3>Выбери приложение банка</h3><p>Укажи приложение, от которого приходят уведомления. Мы будем обрабатывать уведомления только выбранного источника.</p><button class="bank-setup-action" id="chooseBankSource">Выбрать приложение</button></div>');
   else setup.push('<div class="bank-setup-status"><div class="bank-source-identity">'+(sourceIcon?'<img class="bank-source-icon" alt="" src="data:image/png;base64,'+sourceIcon+'">':'')+'<div class="bank-source-name"><div class="muted">Источник уведомлений</div><strong>'+esc(source)+'</strong></div></div><button class="secondary" id="changeBankSource">Изменить</button></div>');
   const setupWarning=access&&source?'':'<div class="notice warn">Чтобы автоматический импорт работал, '+(!access&&!source?'включи разрешение и выбери приложение банка':!access?'включи разрешение на чтение уведомлений':'выбери приложение банка')+'.</div>';
-  $("main").innerHTML='<section class="section"><h2>Банковские операции</h2><p class="muted">Уведомления Беларусбанка. Покупки и поступления не попадут в бюджет, пока ты их не подтвердишь.</p>'+setup.join("")+setupWarning+'<div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет.</div>')+'</div><div class="notice">Возвраты отображаются отдельно и не меняют доходы, расходы и баланс.</div></section>';
+  $("main").innerHTML='<section class="section"><h2>Банковские операции</h2><p class="muted">Уведомления Беларусбанка. Покупки и поступления не попадут в бюджет, пока ты их не подтвердишь.</p>'+setup.join("")+setupWarning+'<div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет.</div>')+'</div><div class="notice">Возвраты отображаются отдельно и не меняют доходы, расходы и баланс.</div><div class="card"><button type="button" class="secondary" id="showBankDiagnostics">Журнал диагностики</button><div id="bankDiagnosticsPanel" class="hidden" style="margin-top:12px"><p class="muted">Скопируй этот текст и пришли его сюда. Полный текст банковских уведомлений и остаток на счёте не записываются.</p><textarea id="bankDiagnosticsText" readonly rows="12" style="width:100%;font:12px/1.45 monospace;white-space:pre;overflow:auto"></textarea><button type="button" class="secondary" id="refreshBankDiagnostics" style="margin-top:8px">Обновить журнал</button></div></div></section>';
   const enable=$("enableBankNotifications");if(enable)enable.onclick=()=>BankQueue.openNotificationSettings();
   const choose=$("chooseBankSource"),changeSource=$("changeBankSource");
   if(choose)choose.onclick=()=>BankQueue.chooseBankApp();
   if(changeSource)changeSource.onclick=()=>BankQueue.chooseBankApp();
   document.querySelectorAll("[data-bank-confirm]").forEach(b=>b.onclick=()=>confirmBankOperation(b.dataset.bankConfirm));
+  const showDiag=$("showBankDiagnostics"),diagPanel=$("bankDiagnosticsPanel"),diagText=$("bankDiagnosticsText");
+  const loadDiag=()=>{if(diagText&&window.BankQueue&&typeof BankQueue.getDiagnosticLog==="function")diagText.value=BankQueue.getDiagnosticLog()||"Журнал пока пуст."};
+  if(showDiag)showDiag.onclick=()=>{diagPanel.classList.toggle("hidden");if(!diagPanel.classList.contains("hidden"))loadDiag()};
+  const refreshDiag=$("refreshBankDiagnostics");if(refreshDiag)refreshDiag.onclick=loadDiag;
  }
  else if(tab==="stats"){tab="home";render();return;
  }
@@ -856,8 +869,9 @@ $("authForm").onsubmit=async e=>{
  }finally{$("authSubmit").disabled=false}
 };
 $("logout").onclick=()=>signOut(auth);
-document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();if(tab==="bank")window.refreshBankData()});
 window.refreshBankSetup=()=>{if(tab==="bank"&&user)render()};
+window.refreshBankData=async()=>{if(!user)return;bankDiag("Приложение активно: запрошена синхронизация очереди");await syncNativeBankQueue();if(tab==="bank")render()};
 
 onAuthStateChanged(auth,async u=>{
  if(unsubscribe){unsubscribe();unsubscribe=null}
