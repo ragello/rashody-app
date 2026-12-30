@@ -14,21 +14,14 @@ import android.widget.Toast
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : Activity() {
+    private lateinit var webView: WebView
     private val settings by lazy { getSharedPreferences("bank_notification_settings", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(Button(this).apply {
-            text = "Выбрать приложение Беларусбанк"
-            setOnClickListener { chooseBankApp() }
-        })
-        root.addView(Button(this).apply {
-            text = "Разрешить чтение уведомлений"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-        })
-        val web = WebView(this).apply {
+        webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -40,8 +33,28 @@ class MainActivity : Activity() {
             addJavascriptInterface(BankQueueBridge(), "BankQueue")
             loadUrl("https://appassets.androidplatform.net/assets/index.html")
         }
-        root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            webView.post { webView.evaluateJavascript("window.refreshBankSetup && window.refreshBankSetup()", null) }
+        }
+    }
+
+    private fun notificationAccessEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: return false
+        val component = android.content.ComponentName(this, BankNotificationListener::class.java).flattenToString()
+        return enabled.split(":").any { it.equals(component, ignoreCase = true) }
+    }
+
+    private fun selectedBankAppLabel(): String {
+        val pkg = settings.getString("source_package", null) ?: return ""
+        return try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { "Выбранное приложение" }
     }
 
     private fun chooseBankApp() {
@@ -61,6 +74,7 @@ class MainActivity : Activity() {
                 val (pkg, label) = apps[which]
                 settings.edit().putString("source_package", pkg).apply()
                 Toast.makeText(this, "Источник уведомлений: $label", Toast.LENGTH_LONG).show()
+                if (::webView.isInitialized) webView.post { webView.evaluateJavascript("window.refreshBankSetup && window.refreshBankSetup()", null) }
             }
             .setNegativeButton("Отмена", null)
             .show()
@@ -69,5 +83,11 @@ class MainActivity : Activity() {
     inner class BankQueueBridge {
         @JavascriptInterface fun getPendingBankOperations(): String = BankQueueStore(this@MainActivity).pendingJson()
         @JavascriptInterface fun markBankOperationSynced(id: String) { BankQueueStore(this@MainActivity).markSynced(id) }
+        @JavascriptInterface fun isNotificationAccessEnabled(): Boolean = notificationAccessEnabled()
+        @JavascriptInterface fun getSelectedBankAppLabel(): String = selectedBankAppLabel()
+        @JavascriptInterface fun openNotificationSettings() {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        @JavascriptInterface fun chooseBankApp() { this@MainActivity.runOnUiThread { this@MainActivity.chooseBankApp() } }
     }
 }
