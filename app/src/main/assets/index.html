@@ -30,7 +30,7 @@ h2{font-size:19px;margin:0 0 13px}
 h3{font-size:16px;margin:12px 0}
 .muted{color:var(--muted);font-size:13px}
 .status{font-size:12px;text-align:right;color:var(--green);margin-bottom:5px}
-.tabs{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:17px;padding:4px 0}
+.tabs{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:17px;padding:4px 0}
 .tabs button{min-width:0;width:100%;white-space:nowrap;background:transparent;color:var(--muted);padding:10px 6px}
 .tabs button.active{background:var(--purple);color:white;box-shadow:0 4px 12px #7057d944}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -246,6 +246,7 @@ button:active{transform:scale(.98)}
   <button class="active" data-tab="home">Главная</button>
   <button data-tab="ops">Операции</button>
   <button data-tab="cats">Категории</button>
+  <button data-tab="bank">Банк</button>
  </nav>
  <main id="main"></main>
  <footer style="text-align:center;padding:26px 0 8px"><a href="https://github.com/ragello/rashody-app" target="_blank" rel="noopener" style="font-size:12px;color:var(--muted);text-decoration:none;opacity:.75">Проект на GitHub ↗</a></footer>
@@ -255,7 +256,7 @@ button:active{transform:scale(.98)}
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,doc,getDoc,setDoc,onSnapshot,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,doc,getDoc,setDoc,onSnapshot,serverTimestamp,collection,runTransaction} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig={
  apiKey:"AIzaSyDNwgu0ESNjpsteOss8uM8VYSHL8wE4lJw",
@@ -285,7 +286,7 @@ const defaultCats=[
  {id:"other",name:"Прочее",type:"expense",emoji:"📦",color:"#d8d5e2"}
 ];
 const fresh=()=>({currency:"BYN",transactions:[],categories:structuredClone(defaultCats)});
-let state=fresh(),user=null,unsubscribe=null,saveTimer=null,mode="login",tab="home",statsMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1);
+let state=fresh(),user=null,unsubscribe=null,bankUnsubscribe=null,bankOperations=[],saveTimer=null,mode="login",tab="home",statsMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1);
 const localKey=uid=>"budget-local-v1-"+uid;
 const userDoc=()=>doc(db,"users",user.uid,"budget","state");
 
@@ -313,6 +314,47 @@ function save(){
  },500);
 }
 function change(fn){fn();save();render()}
+const bankCollection=()=>collection(db,"users",user.uid,"bankOperations");
+function bankDateToIso(d){const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(d||"");return m?m[3]+"-"+m[2]+"-"+m[1]:today()}
+async function syncNativeBankQueue(){
+ if(!user||!window.BankQueue||typeof BankQueue.getPendingBankOperations!=="function")return;
+ let items=[];try{items=JSON.parse(BankQueue.getPendingBankOperations()||"[]")}catch(e){console.warn(e);return}
+ for(const item of items){
+  if(!item||!item.id||!["expense","income","refund"].includes(item.type))continue;
+  try{
+   await setDoc(doc(db,"users",user.uid,"bankOperations",String(item.id)),{
+    id:String(item.id),type:item.type,amount:Number(item.amount),currency:"BYN",date:bankDateToIso(item.date),
+    time:String(item.time||""),merchant:item.merchant||"",status:item.type==="refund"?"refund":"pending",
+    source:"belarusbank",createdAt:serverTimestamp()
+   },{merge:true});
+   BankQueue.markBankOperationSynced(String(item.id));
+  }catch(e){console.error(e);status("Не удалось синхронизировать банковские операции",true);break}
+ }
+}
+function bankRowHtml(op){
+ const refund=op.type==="refund",income=op.type==="income",label=refund?"Возврат":income?"Поступление":"Покупка";
+ const cats=state.categories.filter(c=>c.type===(income?"income":"expense"));
+ const options=cats.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.emoji+" "+c.name)+'</option>').join("");
+ const date=(op.date||"").split("-").reverse().join(".");
+ return '<div class="tx" style="align-items:flex-start"><div class="dot" style="background:'+(refund?"#fff0f2":income?"#e2f7ee":"#eee9ff")+'">'+(refund?"↩️":income?"💰":"💳")+'</div><div class="txmain"><strong>'+label+' · '+money(op.amount)+'</strong><small>'+esc(date)+' '+esc(op.time||"")+(op.merchant?" · "+esc(op.merchant):"")+'</small><small>'+(refund?"Возврат не меняет статистику. Исходную покупку при необходимости удали вручную.":op.status==="added"?"Добавлено в бюджет":"Ожидает подтверждения")+'</small>'+(op.status==="pending"&&!refund?'<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:8px"><select id="bank-cat-'+esc(op.id)+'" style="flex:1;min-width:130px">'+options+'</select><button data-bank-confirm="'+esc(op.id)+'" style="padding:8px 11px">Добавить</button></div>':"")+'</div><span class="muted" style="font-size:11px;white-space:nowrap">'+(refund?"Возврат":op.status==="added"?"Добавлено":"Ожидает")+'</span></div>';
+}
+async function confirmBankOperation(id){
+ const op=bankOperations.find(x=>x.id===id);if(!op||op.status!=="pending"||op.type==="refund")return;
+ const categoryId=$("bank-cat-"+id)?.value;if(!state.categories.some(c=>c.id===categoryId))return alert("Сначала выбери категорию.");
+ clearTimeout(saveTimer);saveTimer=null;
+ const budgetRef=userDoc(),bankRef=doc(db,"users",user.uid,"bankOperations",id);
+ try{
+  await runTransaction(db,async tx=>{
+   const budgetSnap=await tx.get(budgetRef),bankSnap=await tx.get(bankRef);
+   if(bankSnap.exists()&&bankSnap.data().status==="added")return;
+   const latest=budgetSnap.exists()?normalize(budgetSnap.data().data):fresh();
+   latest.transactions.push({id:"bank-"+id,type:op.type,amount:Number(op.amount),date:op.date,categoryId,account:"card",createdAt:Date.now(),bankOperationId:id});
+   tx.set(budgetRef,{data:latest,updatedAt:serverTimestamp(),schemaVersion:3});
+   tx.set(bankRef,{status:"added",categoryId,confirmedAt:serverTimestamp()},{merge:true});
+  });
+  const snap=await getDoc(budgetRef);if(snap.exists()){state=normalize(snap.data().data);persistLocal()}render();
+ }catch(e){console.error(e);alert("Не удалось добавить операцию. Проверь интернет и повтори.")}
+}
 function total(type){return state.transactions.filter(t=>t.type===type).reduce((s,t)=>s+Number(t.amount||0),0)}
 function accountBalance(account){
  return state.transactions.reduce((sum,t)=>{
@@ -542,6 +584,11 @@ function render(){
   <div class="categories-heading"><div><h2>Мои категории</h2><p class="muted">Настраивай значки, цвета и названия</p></div><button class="category-add-btn" data-catnew>＋ Добавить категорию</button></div>
   <div class="card categories-card"><h3>Расходы</h3>${state.categories.filter(c=>c.type==="expense").map(catHtml).join("")}
   <h3>Доходы</h3>${state.categories.filter(c=>c.type==="income").map(catHtml).join("")}</div>`;
+ }
+ else if(tab==="bank"){
+  const sorted=[...bankOperations].sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.time||"").localeCompare(a.time||""));
+  $("main").innerHTML='<section class="section"><h2>Банковские операции</h2><p class="muted">Уведомления Беларусбанка. Покупки и поступления не попадут в бюджет, пока ты их не подтвердишь.</p><div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет. Разреши приложению доступ к уведомлениям Android.</div>')+'</div><div class="notice">Возвраты отображаются отдельно и не меняют доходы, расходы и баланс.</div></section>';
+  document.querySelectorAll("[data-bank-confirm]").forEach(b=>b.onclick=()=>confirmBankOperation(b.dataset.bankConfirm));
  }
  else if(tab==="stats"){tab="home";render();return;
  }
@@ -783,6 +830,7 @@ document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.
 
 onAuthStateChanged(auth,async u=>{
  if(unsubscribe){unsubscribe();unsubscribe=null}
+ if(bankUnsubscribe){bankUnsubscribe();bankUnsubscribe=null}
  user=u;
  if(!u){
   $("app").classList.add("hidden");$("auth").classList.remove("hidden");return;
@@ -804,6 +852,8 @@ onAuthStateChanged(auth,async u=>{
   }
   status("Сохранено в облаке");
  }catch(e){console.error(e);status("Ошибка облака — проверь настройки",true)}
+ await syncNativeBankQueue();
+ bankUnsubscribe=onSnapshot(bankCollection(),snap=>{bankOperations=snap.docs.map(d=>({id:d.id,...d.data()}));if(tab==="bank")render()},e=>{console.error(e);status("Ошибка загрузки банковских операций",true)});
  unsubscribe=onSnapshot(ref,snap=>{
   if(!snap.exists())return;
   if(saveTimer)return;
