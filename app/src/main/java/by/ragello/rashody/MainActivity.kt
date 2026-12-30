@@ -86,7 +86,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun isNotificationAccessEnabled(): Boolean = notificationAccessEnabled()
         @JavascriptInterface fun getSelectedBankAppLabel(): String = selectedBankAppLabel()
         @JavascriptInterface fun openNotificationSettings() {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            this@MainActivity.runOnUiThread {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
         }
         @JavascriptInterface fun chooseBankApp() { this@MainActivity.runOnUiThread { this@MainActivity.chooseBankApp() } }
     }
