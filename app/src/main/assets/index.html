@@ -230,6 +230,7 @@ button:active{transform:scale(.98)}
 .bank-setup-status{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin:10px 0;border:1px solid var(--line);border-radius:13px;background:#fff;font-size:13px}
 .bank-setup-status strong{font-weight:700;color:var(--ink)}
 .bank-setup-status .muted{font-size:12px}
+.bank-source-identity{display:flex;align-items:center;gap:11px;min-width:0}.bank-source-icon{width:38px;height:38px;flex:none;object-fit:contain;border-radius:10px;background:#f5f2ff;padding:3px}.bank-source-name{min-width:0;overflow-wrap:anywhere}
 .bank-setup-status button{flex:none;padding:7px 10px;font-size:12px;border-radius:10px}
 .bank-setup-ok{color:var(--green);font-weight:700}
 
@@ -606,10 +607,11 @@ function render(){
   const sorted=[...bankOperations].sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.time||"").localeCompare(a.time||""));
   const access=!!(window.BankQueue&&typeof BankQueue.isNotificationAccessEnabled==="function"&&BankQueue.isNotificationAccessEnabled());
   const source=window.BankQueue&&typeof BankQueue.getSelectedBankAppLabel==="function"?BankQueue.getSelectedBankAppLabel():"";
+  const sourceIcon=source&&window.BankQueue&&typeof BankQueue.getSelectedBankAppIcon==="function"?BankQueue.getSelectedBankAppIcon():"";
   const setup=[];
   if(!access)setup.push('<div class="bank-setup-card"><h3>Разреши чтение уведомлений</h3><p>Это нужно, чтобы приложение могло автоматически получать уведомления Беларусбанка и находить в них суммы и сведения об операциях. Само разрешение включается в настройках Android.</p><button class="bank-setup-action primary" id="enableBankNotifications">Разрешить чтение уведомлений</button></div>');
   if(!source)setup.push('<div class="bank-setup-card"><h3>Выбери приложение банка</h3><p>Укажи приложение, от которого приходят уведомления. Мы будем обрабатывать уведомления только выбранного источника.</p><button class="bank-setup-action" id="chooseBankSource">Выбрать приложение</button></div>');
-  else setup.push('<div class="bank-setup-status"><div><div class="muted">Источник уведомлений</div><strong>'+esc(source)+'</strong></div><button class="secondary" id="changeBankSource">Изменить</button></div>');
+  else setup.push('<div class="bank-setup-status"><div class="bank-source-identity">'+(sourceIcon?'<img class="bank-source-icon" alt="" src="data:image/png;base64,'+sourceIcon+'">':'')+'<div class="bank-source-name"><div class="muted">Источник уведомлений</div><strong>'+esc(source)+'</strong></div></div><button class="secondary" id="changeBankSource">Изменить</button></div>');
   const setupWarning=access&&source?'':'<div class="notice warn">Чтобы автоматический импорт работал, '+(!access&&!source?'включи разрешение и выбери приложение банка':!access?'включи разрешение на чтение уведомлений':'выбери приложение банка')+'.</div>';
   $("main").innerHTML='<section class="section"><h2>Банковские операции</h2><p class="muted">Уведомления Беларусбанка. Покупки и поступления не попадут в бюджет, пока ты их не подтвердишь.</p>'+setup.join("")+setupWarning+'<div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет.</div>')+'</div><div class="notice">Возвраты отображаются отдельно и не меняют доходы, расходы и баланс.</div></section>';
   const enable=$("enableBankNotifications");if(enable)enable.onclick=()=>BankQueue.openNotificationSettings();
