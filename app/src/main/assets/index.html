@@ -220,6 +220,19 @@ button:active{transform:scale(.98)}
 .emoji-modal-head{position:relative;padding-right:44px}
 .emoji-modal-head .modal-close{top:0;right:0;background:#ffffff18;color:#fff;border-color:#ffffff35}
 
+
+/* Bank setup cards */
+.bank-setup-card{background:linear-gradient(145deg,#fff 0%,#fbfaff 100%);border:1px solid #e6e0f5;border-radius:17px;padding:15px;margin:12px 0;box-shadow:0 5px 16px #5140800a}
+.bank-setup-card h3{margin:0 0 6px;font-size:15px;color:var(--ink)}
+.bank-setup-card p{margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.45}
+.bank-setup-action{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 14px;border-radius:12px;background:var(--purple2);color:#5742ad;font-size:13px;font-weight:750;border:1px solid #ddd5f4;box-shadow:none}
+.bank-setup-action.primary{background:var(--purple);color:#fff;border-color:transparent;box-shadow:0 4px 11px #7057d926}
+.bank-setup-status{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin:10px 0;border:1px solid var(--line);border-radius:13px;background:#fff;font-size:13px}
+.bank-setup-status strong{font-weight:700;color:var(--ink)}
+.bank-setup-status .muted{font-size:12px}
+.bank-setup-status button{flex:none;padding:7px 10px;font-size:12px;border-radius:10px}
+.bank-setup-ok{color:var(--green);font-weight:700}
+
 </style>
 </head>
 <body>
@@ -591,7 +604,18 @@ function render(){
  }
  else if(tab==="bank"){
   const sorted=[...bankOperations].sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.time||"").localeCompare(a.time||""));
-  $("main").innerHTML='<section class="section"><h2>Банковские операции</h2><p class="muted">Уведомления Беларусбанка. Покупки и поступления не попадут в бюджет, пока ты их не подтвердишь.</p><div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет. Разреши приложению доступ к уведомлениям Android.</div>')+'</div><div class="notice">Возвраты отображаются отдельно и не меняют доходы, расходы и баланс.</div></section>';
+  const access=!!(window.BankQueue&&typeof BankQueue.isNotificationAccessEnabled==="function"&&BankQueue.isNotificationAccessEnabled());
+  const source=window.BankQueue&&typeof BankQueue.getSelectedBankAppLabel==="function"?BankQueue.getSelectedBankAppLabel():"";
+  const setup=[];
+  if(!access)setup.push('<div class="bank-setup-card"><h3>Разреши чтение уведомлений</h3><p>Это нужно, чтобы приложение могло автоматически получать уведомления Беларусбанка и находить в них суммы и сведения об операциях. Само разрешение включается в настройках Android.</p><button class="bank-setup-action primary" id="enableBankNotifications">Разрешить чтение уведомлений</button></div>');
+  if(!source)setup.push('<div class="bank-setup-card"><h3>Выбери приложение банка</h3><p>Укажи приложение, от которого приходят уведомления. Мы будем обрабатывать уведомления только выбранного источника.</p><button class="bank-setup-action" id="chooseBankSource">Выбрать приложение</button></div>');
+  else setup.push('<div class="bank-setup-status"><div><div class="muted">Источник уведомлений</div><strong>'+esc(source)+'</strong></div><button class="secondary" id="changeBankSource">Изменить</button></div>');
+  const setupWarning=access&&source?'':'<div class="notice warn">Чтобы автоматический импорт работал, '+(!access&&!source?'включи разрешение и выбери приложение банка':!access?'включи разрешение на чтение уведомлений':'выбери приложение банка')+'.</div>';
+  $("main").innerHTML='<section class="section"><h2>Банковские операции</h2><p class="muted">Уведомления Беларусбанка. Покупки и поступления не попадут в бюджет, пока ты их не подтвердишь.</p>'+setup.join("")+setupWarning+'<div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет.</div>')+'</div><div class="notice">Возвраты отображаются отдельно и не меняют доходы, расходы и баланс.</div></section>';
+  const enable=$("enableBankNotifications");if(enable)enable.onclick=()=>BankQueue.openNotificationSettings();
+  const choose=$("chooseBankSource"),changeSource=$("changeBankSource");
+  if(choose)choose.onclick=()=>BankQueue.chooseBankApp();
+  if(changeSource)changeSource.onclick=()=>BankQueue.chooseBankApp();
   document.querySelectorAll("[data-bank-confirm]").forEach(b=>b.onclick=()=>confirmBankOperation(b.dataset.bankConfirm));
  }
  else if(tab==="stats"){tab="home";render();return;
@@ -831,6 +855,7 @@ $("authForm").onsubmit=async e=>{
 };
 $("logout").onclick=()=>signOut(auth);
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
+window.refreshBankSetup=()=>{if(tab==="bank"&&user)render()};
 
 onAuthStateChanged(auth,async u=>{
  if(unsubscribe){unsubscribe();unsubscribe=null}
