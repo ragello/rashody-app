@@ -11,11 +11,18 @@ data class BankOperation(val id: String, val type: String, val amount: String, v
     }
 }
 class BankQueueStore(context: Context) {
-    private val prefs = context.getSharedPreferences("bank_notification_queue", Context.MODE_PRIVATE)
-    @Synchronized fun add(op: BankOperation) {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("bank_notification_queue", Context.MODE_PRIVATE)
+    private fun prefsContext() = appContext
+    @Synchronized fun add(op: BankOperation): Boolean {
         val all = read()
-        if ((0 until all.length()).any { all.optJSONObject(it)?.optString("id") == op.id }) return
+        if ((0 until all.length()).any { all.optJSONObject(it)?.optString("id") == op.id }) {
+            BankDiagnosticLog.add(prefsContext(), "Дубликат операции: id уже есть в очереди")
+            return false
+        }
         all.put(op.json()); prefs.edit().putString("items", all.toString()).apply()
+        BankDiagnosticLog.add(prefsContext(), "Операция записана в локальную очередь; всего=${all.length()}")
+        return true
     }
     @Synchronized fun pendingJson(): String {
         val result = JSONArray(); val all = read()
