@@ -18,4 +18,19 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
 }
-dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.core:core-ktx:1.15.0'
+}
+
+def generateLauncherIcon = tasks.register('generateLauncherIcon') {
+    def sourceIcon = layout.projectDirectory.file('icon-192.b64')
+    def targetIcon = layout.projectDirectory.file('src/main/res/mipmap-xxxhdpi/ic_launcher.png')
+    inputs.file(sourceIcon)
+    outputs.file(targetIcon)
+    doLast {
+        targetIcon.asFile.parentFile.mkdirs()
+        targetIcon.asFile.bytes = java.util.Base64.getDecoder().decode(sourceIcon.asFile.getText('UTF-8').trim())
+    }
+}
+tasks.named('preBuild').configure { dependsOn(generateLauncherIcon) }
