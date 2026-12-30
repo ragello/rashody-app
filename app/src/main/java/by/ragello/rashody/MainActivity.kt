@@ -57,6 +57,11 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest) =
                     loader.shouldInterceptRequest(request.url)
+                override fun onPageFinished(view: WebView, url: String) {
+                    super.onPageFinished(view, url)
+                    BankDiagnosticLog.add(applicationContext, "Интерфейс приложения загружен")
+                    view.evaluateJavascript("window.refreshBankData && window.refreshBankData()", null)
+                }
             }
             addJavascriptInterface(BankQueueBridge(), "BankQueue")
             loadUrl("https://appassets.androidplatform.net/assets/index.html")
@@ -68,7 +73,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::webView.isInitialized) {
-            webView.post { webView.evaluateJavascript("window.refreshBankSetup && window.refreshBankSetup()", null) }
+            webView.post { webView.evaluateJavascript("window.refreshBankData && window.refreshBankData()", null) }
         }
     }
 
@@ -159,6 +164,8 @@ class MainActivity : Activity() {
 
     inner class BankQueueBridge {
         @JavascriptInterface fun getPendingBankOperations(): String = BankQueueStore(this@MainActivity).pendingJson()
+        @JavascriptInterface fun getDiagnosticLog(): String = BankDiagnosticLog.read(this@MainActivity)
+        @JavascriptInterface fun logDiagnostic(message: String) { BankDiagnosticLog.add(this@MainActivity, message.take(240)) }
         @JavascriptInterface fun markBankOperationSynced(id: String) { BankQueueStore(this@MainActivity).markSynced(id) }
         @JavascriptInterface fun isNotificationAccessEnabled(): Boolean = notificationAccessEnabled()
         @JavascriptInterface fun getSelectedBankAppLabel(): String = selectedBankAppLabel()
