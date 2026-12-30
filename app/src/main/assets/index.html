@@ -322,11 +322,15 @@ async function syncNativeBankQueue(){
  for(const item of items){
   if(!item||!item.id||!["expense","income","refund"].includes(item.type))continue;
   try{
-   await setDoc(doc(db,"users",user.uid,"bankOperations",String(item.id)),{
-    id:String(item.id),type:item.type,amount:Number(item.amount),currency:"BYN",date:bankDateToIso(item.date),
-    time:String(item.time||""),merchant:item.merchant||"",status:item.type==="refund"?"refund":"pending",
-    source:"belarusbank",createdAt:serverTimestamp()
-   },{merge:true});
+   const bankRef=doc(db,"users",user.uid,"bankOperations",String(item.id));
+   await runTransaction(db,async tx=>{
+    const existing=await tx.get(bankRef);
+    if(!existing.exists())tx.set(bankRef,{
+     id:String(item.id),type:item.type,amount:Number(item.amount),currency:"BYN",date:bankDateToIso(item.date),
+     time:String(item.time||""),merchant:item.merchant||"",status:item.type==="refund"?"refund":"pending",
+     source:"belarusbank",createdAt:serverTimestamp()
+    });
+   });
    BankQueue.markBankOperationSynced(String(item.id));
   }catch(e){console.error(e);status("Не удалось синхронизировать банковские операции",true);break}
  }
