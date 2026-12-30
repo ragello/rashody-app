@@ -30,7 +30,7 @@ def generateLauncherIcon = tasks.register('generateLauncherIcon') {
     outputs.file(targetIcon)
     doLast {
         targetIcon.asFile.parentFile.mkdirs()
-        targetIcon.asFile.bytes = java.util.Base64.getDecoder().decode(sourceIcon.asFile.getText('UTF-8').trim())
+        targetIcon.asFile.bytes = java.util.Base64.getMimeDecoder().decode(sourceIcon.asFile.getText('UTF-8'))
     }
 }
 tasks.named('preBuild').configure { dependsOn(generateLauncherIcon) }
