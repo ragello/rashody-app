@@ -54,7 +54,7 @@ class MainActivity : Activity() {
         val pkg = settings.getString("source_package", null) ?: return ""
         return try {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (_: Exception) { "Выбранное приложение" }
+        } catch (_: Exception) { "" }
     }
 
     private fun chooseBankApp() {
