@@ -737,13 +737,11 @@ function openTransfer(id=null){
    const f=new FormData(e.currentTarget),amount=Number(f.get("amount"));
    if(!(amount>0))return alert("Сумма должна быть больше нуля");
    if(f.get("fromAccount")===f.get("toAccount"))return alert("Выбери разные счета");
-   if(!old && amount>accountBalance(f.get("fromAccount")))return alert("Недостаточно средств на выбранном счёте");
+   const fromId=f.get("fromAccount");
+   const available=accountBalance(fromId)+(old?.fromAccount===fromId?Number(old.amount):0)-(old?.toAccount===fromId?Number(old.amount):0);
+   if(amount>available)return alert("Недостаточно средств на выбранном счёте");
    const t={id:old?.id||crypto.randomUUID(),type:"transfer",amount,date:f.get("date"),
      fromAccount:f.get("fromAccount"),toAccount:f.get("toAccount"),createdAt:old?.createdAt||Date.now()};
-   if(old){
-     const available=accountBalance(f.get("fromAccount"))+(old.fromAccount===f.get("fromAccount")?Number(old.amount):0);
-     if(amount>available)return alert("Недостаточно средств на выбранном счёте");
-   }
    change(()=>{
      if(old)state.transactions=state.transactions.map(x=>x.id===old.id?t:x);
      else state.transactions.push(t);
