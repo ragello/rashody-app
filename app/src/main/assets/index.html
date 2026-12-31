@@ -269,7 +269,7 @@ button:active{transform:scale(.98)}
 
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPersistence} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {getFirestore,doc,getDoc,setDoc,onSnapshot,serverTimestamp,collection,runTransaction} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig={
@@ -283,6 +283,7 @@ const firebaseConfig={
 
 const fb=initializeApp(firebaseConfig);
 const auth=getAuth(fb);
+const authPersistenceReady=setPersistence(auth,browserLocalPersistence);
 const db=getFirestore(fb);
 const $=id=>document.getElementById(id);
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
@@ -299,7 +300,8 @@ const defaultCats=[
  {id:"otherincome",name:"Другие доходы",type:"income",emoji:"💎",color:"#a8dfe8"},
  {id:"other",name:"Прочее",type:"expense",emoji:"📦",color:"#d8d5e2"}
 ];
-const fresh=()=>({currency:"BYN",transactions:[],categories:structuredClone(defaultCats)});
+const defaultAccounts=[{id:"card",name:"Карта",kind:"card"},{id:"cash",name:"Наличные",kind:"cash"}];
+const fresh=()=>({currency:"BYN",transactions:[],categories:structuredClone(defaultCats),accounts:structuredClone(defaultAccounts)});
 let state=fresh(),user=null,unsubscribe=null,bankUnsubscribe=null,bankOperations=[],saveTimer=null,mode="login",tab="home",statsMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1);
 const localKey=uid=>"budget-local-v1-"+uid;
 const userDoc=()=>doc(db,"users",user.uid,"budget","state");
@@ -315,7 +317,10 @@ function normalize(s){
    if(!x.account && x.type!=="transfer")x.account="card";
    return x;
  }):[];
- return {currency:"BYN",transactions,categories:Array.isArray(s.categories)&&s.categories.length?s.categories:structuredClone(defaultCats)}
+ const accounts=Array.isArray(s.accounts)&&s.accounts.length?s.accounts.map(a=>({id:String(a.id),name:String(a.name||"Карта"),kind:a.kind==="cash"?"cash":"card"})):structuredClone(defaultAccounts);
+ if(!accounts.some(a=>a.id==="card"))accounts.unshift({id:"card",name:"Карта",kind:"card"});
+ if(!accounts.some(a=>a.id==="cash"))accounts.push({id:"cash",name:"Наличные",kind:"cash"});
+ return {currency:"BYN",transactions,categories:Array.isArray(s.categories)&&s.categories.length?s.categories:structuredClone(defaultCats),accounts};
 }
 function persistLocal(){try{localStorage.setItem(localKey(user.uid),JSON.stringify(state))}catch(e){status("Ошибка локального сохранения",true)}}
 function save(){
@@ -395,7 +400,12 @@ function accountBalance(account){
    return sum+(t.type==="income"?amount:-amount);
  },0);
 }
-function balance(){return accountBalance("card")+accountBalance("cash")}
+function balance(){return state.accounts.reduce((sum,a)=>sum+accountBalance(a.id),0)}
+function accountById(id){return state.accounts.find(a=>a.id===id)||state.accounts[0]||defaultAccounts[0]}
+function accountName(id){const a=accountById(id);return (a.kind==="cash"?"💵 ":"💳 ")+a.name}
+function accountOptions(selected){return state.accounts.map(a=>"<option value=\""+esc(a.id)+"\" "+(a.id===selected?"selected":"")+">"+esc(accountName(a.id))+"</option>").join("")}
+function openAccountManager(){ $("modal").innerHTML="<div class=\"modal-backdrop\"><div class=\"card\" style=\"width:min(480px,100%)\"><div class=\"modal-heading-row\"><h2>Мои счета и карты</h2><button type=\"button\" class=\"modal-close\" id=\"close\">×</button></div><div>"+state.accounts.map(a=>"<div class=\"between row\" style=\"padding:10px 0;border-bottom:1px solid var(--line)\"><strong>"+esc(accountName(a.id))+"</strong><span class=\"muted\">"+money(accountBalance(a.id))+"</span></div>").join("")+"</div><form id=\"newAccountForm\" style=\"margin-top:16px\"><div class=\"field\"><label>Название новой карты</label><input name=\"name\" maxlength=\"32\" required placeholder=\"Например, Зарплатная\"></div><button>Добавить карту</button></form></div></div>";$("close").onclick=closeModal;$("newAccountForm").onsubmit=e=>{e.preventDefault();const name=new FormData(e.currentTarget).get("name").trim();if(!name)return;change(()=>state.accounts.push({id:"card-"+crypto.randomUUID(),name,kind:"card"}));closeModal();};
+}
 function category(id){return state.categories.find(c=>c.id===id)||{name:"Без категории",emoji:"📦",color:"#d8d5e2"}}
 function dateText(s){if(!s)return"";const a=s.split("-");return a.length===3?`${a[2]}.${a[1]}.${a[0]}`:s}
 function timeText(t){
@@ -415,7 +425,6 @@ function sortTransactions(arr){
 function summary(label,value,cls="",extra=""){
  return `<div class="card summary-card ${extra}"><div class="label">${label}</div><div class="big ${cls}">${value}</div></div>`;
 }
-function accountName(a){return a==="cash"?"Наличные":"Карта"}
 function txHtml(t,editable=true){
  if(t.type==="transfer"){
    return `<div class="tx">
@@ -579,10 +588,7 @@ function render(){
    <div class="label">Общий баланс</div>
    <div class="big ${balance()<0?"red":""}">${money(balance())}</div>
    <div class="balance-details open" id="balanceDetails"><div>
-    <div class="account-grid">
-     <div class="account-card"><div class="account-name">💳 На карте</div><div class="account-value">${money(accountBalance("card"))}</div></div>
-     <div class="account-card"><div class="account-name">💵 Наличными</div><div class="account-value">${money(accountBalance("cash"))}</div></div>
-    </div>
+    <div class="account-grid">${state.accounts.map(a=>"<div class=\"account-card\"><div class=\"account-name\">"+esc(accountName(a.id))+"</div><div class=\"account-value\">"+money(accountBalance(a.id))+"</div></div>").join("")}</div><button type="button" class="secondary" id="manageAccounts" style="margin-top:12px">＋ Добавить карту</button>
    </div></div>
   </div>
   <div class="grid">${summary("Доходы",money(total("income")),"green","income-card")}${summary("Расходы",money(total("expense")),"red","expense-card")}</div>
@@ -601,7 +607,7 @@ function render(){
    <button class="add-income" data-add="income">＋ Доход</button>
    <button class="add-expense" data-add="expense">− Расход</button>
   </div>
-  <div class="transfer-card"><div class="between row"><div><strong>Перевод между счетами</strong><div class="muted">Переместить деньги между картой и наличными</div></div><button class="secondary" data-transfer>Перевести</button></div></div>
+  <div class="transfer-card"><div class="between row"><div><strong>Перевод между счетами</strong><div class="muted">Между наличными и любыми добавленными картами</div></div><button class="secondary" data-transfer>Перевести</button></div><button type="button" class="secondary" id="manageAccounts" style="margin-top:10px">＋ Добавить карту</button></div>
  </section>
   <div class="ops-history-title"><h2>История операций</h2></div>
   <div class="card">${tx.length?tx.map(t=>txHtml(t)).join(""):'<div class="empty">Операций пока нет</div>'}</div>`;
@@ -622,7 +628,7 @@ function render(){
   if(!source)setup.push('<div class="bank-setup-card"><h3>Выбери приложение банка</h3><p>Укажи приложение, от которого приходят уведомления. Мы будем обрабатывать уведомления только выбранного источника.</p><button class="bank-setup-action" id="chooseBankSource">Выбрать приложение</button></div>');
   else setup.push('<div class="bank-setup-status"><div class="bank-source-identity">'+(sourceIcon?'<img class="bank-source-icon" alt="" src="data:image/png;base64,'+sourceIcon+'">':'')+'<div class="bank-source-name"><div class="muted">Источник уведомлений</div><strong>'+esc(source)+'</strong></div></div><button class="secondary" id="changeBankSource">Изменить</button></div>');
   const setupWarning=access&&source?'':'<div class="notice warn">Чтобы автоматический импорт работал, '+(!access&&!source?'включи разрешение и выбери приложение банка':!access?'включи разрешение на чтение уведомлений':'выбери приложение банка')+'.</div>';
-  $("main").innerHTML='<section class="section"><h2>Банковские операции</h2><p class="muted">Уведомления Беларусбанка. Покупки и поступления не попадут в бюджет, пока ты их не подтвердишь.</p>'+setup.join("")+setupWarning+'<div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет.</div>')+'</div><div class="notice">Возвраты отображаются отдельно и не меняют доходы, расходы и баланс.</div><div class="card"><button type="button" class="secondary" id="showBankDiagnostics">Журнал диагностики</button><div id="bankDiagnosticsPanel" class="hidden" style="margin-top:12px"><p class="muted">Скопируй этот текст и пришли его сюда. Полный текст банковских уведомлений и остаток на счёте не записываются.</p><textarea id="bankDiagnosticsText" readonly rows="12" style="width:100%;font:12px/1.45 monospace;white-space:pre;overflow:auto"></textarea><button type="button" class="secondary" id="refreshBankDiagnostics" style="margin-top:8px">Обновить журнал</button></div></div></section>';
+  $("main").innerHTML='<section class="section"><h2>Банковские операции</h2>'+setup.join("")+setupWarning+'<div class="card">'+(sorted.length?sorted.map(bankRowHtml).join(""):'<div class="empty">Пока банковских уведомлений нет.</div>')+'</div><div class="card"><button type="button" class="secondary" id="showBankDiagnostics">Журнал диагностики</button><div id="bankDiagnosticsPanel" class="hidden" style="margin-top:12px"><p class="muted">Скопируй этот текст и пришли его сюда. Полный текст банковских уведомлений и остаток на счёте не записываются.</p><textarea id="bankDiagnosticsText" readonly rows="12" style="width:100%;font:12px/1.45 monospace;white-space:pre;overflow:auto"></textarea><button type="button" class="secondary" id="refreshBankDiagnostics" style="margin-top:8px">Обновить журнал</button></div></div></section>';
   const enable=$("enableBankNotifications");if(enable)enable.onclick=()=>BankQueue.openNotificationSettings();
   const choose=$("chooseBankSource"),changeSource=$("changeBankSource");
   if(choose)choose.onclick=()=>BankQueue.chooseBankApp();
@@ -637,6 +643,7 @@ function render(){
  }
 
  document.querySelectorAll("[data-goto]").forEach(b=>b.onclick=()=>{tab=b.dataset.goto;render()});
+ const manageAccounts=$("manageAccounts");if(manageAccounts)manageAccounts.onclick=openAccountManager;
  const balanceSummary=$("balanceSummary"); if(balanceSummary){balanceSummary.setAttribute("aria-expanded","true")}
  document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>openTx(null,b.dataset.add));
  document.querySelectorAll("[data-transfer]").forEach(b=>b.onclick=()=>openTransfer());
@@ -670,7 +677,7 @@ function openTx(id=null,type="expense"){
     <form id="txForm">
      <div class="formgrid">
       <div class="field full"><label>Тип</label><div class="stat-toggle-control tx-toggle" id="txTypeToggle" data-mode="${chosenType}"><span data-value="expense">Расход</span><span data-value="income">Доход</span><button type="button" aria-hidden="true"></button></div><input type="hidden" name="type" id="txType" value="${chosenType}"></div>
-      <div class="field full"><label>Где находятся деньги</label><div class="stat-toggle-control tx-toggle" id="txAccountToggle" data-mode="${chosenAccount}"><span data-value="card">💳 Карта</span><span data-value="cash">💵 Наличные</span><button type="button" aria-hidden="true"></button></div><input type="hidden" name="account" id="txAccount" value="${chosenAccount}"></div>
+      <div class="field full"><label>Счёт</label><select name="account">${accountOptions(chosenAccount)}</select></div>
       <div class="field"><label>Сумма (BYN)</label><input name="amount" type="number" min=".01" step=".01" required value="${old?esc(old.amount):""}" inputmode="decimal"></div>
       <div class="field"><label>Категория</label><select name="categoryId" id="txCat">
        ${cats.map(c=>`<option value="${esc(c.id)}" ${old?.categoryId===c.id?"selected":""}>${iconMarkup(c.emoji)} ${esc(c.name)}</option>`).join("")}
@@ -685,7 +692,6 @@ function openTx(id=null,type="expense"){
  $("close").onclick=closeModal;
  const setTxType=v=>{ $("txType").value=v; $("txTypeToggle").dataset.mode=v; $("txCat").innerHTML=state.categories.filter(c=>c.type===v).map(c=>`<option value="${esc(c.id)}">${iconMarkup(c.emoji)} ${esc(c.name)}</option>`).join(""); };
  document.querySelectorAll("#txTypeToggle span").forEach(b=>b.onclick=()=>setTxType(b.dataset.value));
- document.querySelectorAll("#txAccountToggle span").forEach(b=>b.onclick=()=>{ $("txAccount").value=b.dataset.value; $("txAccountToggle").dataset.mode=b.dataset.value; });
  $("txForm").onsubmit=e=>{
    e.preventDefault();
    const f=new FormData(e.currentTarget),amount=Number(f.get("amount"));
@@ -713,25 +719,19 @@ function openTransfer(id=null){
    <div class="card transfer-card" style="width:min(560px,100%);max-height:90vh;overflow:auto">
     <div class="modal-heading-row"><h2>${old?"Изменить":"Перевести средства"}</h2><button type="button" class="modal-close" id="close" aria-label="Закрыть">×</button></div>
     <form id="transferForm">
-     <div class="transfer-row">
-      <div class="transfer-side"><label>Откуда</label><div class="transfer-side-value ${old?.fromAccount==="cash"?"cash-side":"card-side"}" id="fromAccountLabel">${old?.fromAccount==="cash"?"💵 Наличные":"💳 Карта"}</div></div>
-      <button type="button" class="transfer-swap" id="swapTransfer" title="Поменять местами">↔</button>
-      <div class="transfer-side"><label>Куда</label><div class="transfer-side-value ${old?.toAccount==="card"?"card-side":"cash-side"}" id="toAccountLabel">${old?.toAccount==="card"?"💳 Карта":"💵 Наличные"}</div></div>
-     </div>
-     <input type="hidden" name="fromAccount" value="${old?.fromAccount||"card"}">
-     <input type="hidden" name="toAccount" value="${old?.toAccount||"cash"}">
+     <div class="formgrid"><div class="field"><label>Откуда</label><select name="fromAccount">${accountOptions(old?.fromAccount||"card")}</select></div><div class="field"><label>Куда</label><select name="toAccount">${accountOptions(old?.toAccount||"cash")}</select></div></div>
      <div class="formgrid">
       <div class="field"><label>Сумма (BYN)</label><input name="amount" type="number" min=".01" step=".01" required value="${old?esc(old.amount):""}" inputmode="decimal"></div>
       <div class="field"><label>Дата</label><input name="date" type="date" required value="${esc(old?.date||today())}"></div>
      </div>
-     <div class="notice">Перевод меняет только распределение денег между картой и наличными. Общий баланс и статистика доходов/расходов не меняются.</div>
+     <div class="notice">Перевод перемещает деньги между выбранными счетами. Общий баланс и статистика доходов/расходов не меняются.</div>
      <button>Сохранить перевод</button>
      ${old?'<button type="button" class="danger" id="deleteTx">Удалить</button>':""}
     </form>
    </div>
   </div>`;
  $("close").onclick=closeModal;
- $("swapTransfer").onclick=()=>{const f=$("transferForm");const from=f.elements.fromAccount.value;f.elements.fromAccount.value=f.elements.toAccount.value;f.elements.toAccount.value=from;$("fromAccountLabel").textContent=f.elements.fromAccount.value==="card"?"💳 Карта":"💵 Наличные";$("toAccountLabel").textContent=f.elements.toAccount.value==="card"?"💳 Карта":"💵 Наличные";$("fromAccountLabel").className="transfer-side-value "+(f.elements.fromAccount.value==="card"?"card-side":"cash-side");$("toAccountLabel").className="transfer-side-value "+(f.elements.toAccount.value==="card"?"card-side":"cash-side")};
+
  $("transferForm").onsubmit=e=>{
    e.preventDefault();
    const f=new FormData(e.currentTarget),amount=Number(f.get("amount"));
@@ -759,16 +759,16 @@ function openTransfer(id=null){
 }
 
 const emojiGroups={
- "Еда и кафе":["brand:yandex","🍽️","🥣","🍴","☕","🥡","🍔","🍕","🥗","🍞","🥛","🛒"],
- "Дом и счета":["🏠","🏢","🛋️","🛏️","🚿","💡","🔌","🧹","🧺","🧼","🔑","🪴"],
- "Транспорт и поездки":["⛽","🚗","🚕","🚖","🚌","🚆","🚲","🅿️","🛞","🧳","✈️"],
- "Магазины и покупки":["brand:wb","brand:ozon","🛍️","📦","🛒","👕","👟","👜","👓","⌚","💄","🎁","🧴","🪒"],
- "Здоровье и уход":["💊","🏥","🦷","🩺","💇","💈","💅","🧖","🧴","🩹","👓"],
- "Работа и обучение":["💼","💻","📱","📚","🎓","🖊️","🖨️","📊","🧰"],
- "Досуг и спорт":["🎬","🎮","🎧","🎟️","🎨","⚽","🏋️","🚴","🏕️","🏖️","🎳"],
- "Семья и питомцы":["👨‍👩‍👧","👶","🎁","🐾","🐕","🐈"],
- "Финансы и услуги":["💳","💰","🏦","🧾","📮","📦","📱","🌐"],
- "Доходы":["💵","💶","💷","💼","🪙","🏆","🎁","📈"]
+ "Продукты и кафе":["🍽️","🥣","🍴","☕","🥡","🍔","🍕","🥗","🍞","🥛","🍎","🥩","🧀","🍰","🧃"],
+ "Дом и коммунальные услуги":["🏠","🏢","🛋️","🛏️","🚿","💡","🔌","🧹","🧺","🧼","🔑","🪴","🛠️","🪟"],
+ "Транспорт и поездки":["⛽","🚗","🚕","🚌","🚆","🚲","🅿️","🛞","🧳","✈️","🚇","🛵","🚉","🛣️"],
+ "Покупки и одежда":["🛍️","📦","👕","👟","👜","⌚","💄","🪒","🧥","👗","🧦","🪑"],
+ "Здоровье и уход":["💊","🏥","🦷","🩺","💇","💈","💅","🧖","🩹","🧑‍⚕️","🧴","🧘"],
+ "Работа и обучение":["💼","💻","📱","📚","🎓","🖊️","🖨️","📊","🧰","🗂️","📝","🧑‍💻"],
+ "Досуг и спорт":["🎬","🎮","🎧","🎟️","🎨","⚽","🏋️","🚴","🏕️","🏖️","🎳","🎤","🎸","📷","🎲"],
+ "Семья и питомцы":["👨‍👩‍👧","👶","🐾","🐕","🐈","🐈‍⬛","🦮","🧸"],
+ "Связь и услуги":["💳","🏦","🧾","📮","🌐","📡","📺","🛜","🪪","🧑‍🔧"],
+ "Доходы и накопления":["💵","💶","💷","🪙","🏆","📈","💹","🤝","🏅"]
 };
 
 function openCat(id=null){
@@ -819,8 +819,8 @@ function openCat(id=null){
  const initialColor=color(old?.color||suggestCategoryColor(old?.id));
  const hsv=hexToHsv(initialColor);
  $("catHue").value=Math.round(hsv[0]);
- $("catSat").value=100;
- $("catBright").value=100;
+ $("catSat").value=Math.round(hsv[1]*100);
+ $("catBright").value=Math.round(hsv[2]*100);
  const syncColor=()=>{const v=hsvToHex(Number($("catHue").value),Number($("catSat").value)/100,Number($("catBright").value)/100);$("catColor").value=v;$("catColorPreview").style.background=v;$("catColorPreview").style.boxShadow=`inset 0 0 0 999px ${v}22, inset 0 0 0 1px #0000000a`};
  [$("catHue"),$("catSat"),$("catBright")].forEach(x=>x.oninput=syncColor); syncColor();
  $("catForm").onsubmit=e=>{
@@ -858,8 +858,8 @@ $("authForm").onsubmit=async e=>{
  e.preventDefault();$("authSubmit").disabled=true;say("Подключение…");
  try{
   const email=$("email").value.trim(),password=$("password").value;
-  if(mode==="register")await createUserWithEmailAndPassword(auth,email,password);
-  else await signInWithEmailAndPassword(auth,email,password);
+  if(mode==="register")await authPersistenceReady;await createUserWithEmailAndPassword(auth,email,password);
+  else {await authPersistenceReady;await signInWithEmailAndPassword(auth,email,password);}
  }catch(e){
   console.error(e);let msg=e.message;
   if(e.code==="auth/email-already-in-use")msg="Этот адрес уже зарегистрирован — войди в аккаунт.";
@@ -874,6 +874,7 @@ window.refreshBankSetup=()=>{if(tab==="bank"&&user)render()};
 window.refreshBankData=async()=>{if(!user)return;bankDiag("Приложение активно: запрошена синхронизация очереди");await syncNativeBankQueue();if(tab==="bank")render()};
 
 onAuthStateChanged(auth,async u=>{
+ await authPersistenceReady;
  if(unsubscribe){unsubscribe();unsubscribe=null}
  if(bankUnsubscribe){bankUnsubscribe();bankUnsubscribe=null}
  user=u;
@@ -925,16 +926,10 @@ function usedCategoryColors(exceptId){
   return s;
 }
 function suggestCategoryColor(exceptId){
-  const u=usedCategoryColors(exceptId);
-  const candidates=[];
-  for(let i=0;i<36;i++)candidates.push(hsvToHex(Math.round(i*10),0.68,0.90));
-  const free=candidates.find(c=>!u.has(c.toLowerCase()));
-  if(free)return free;
-  for(let i=0;i<72;i++){
-    const c=hsvToHex(Math.round(i*5),0.58,0.92);
-    if(!u.has(c.toLowerCase()))return c;
-  }
-  return hsvToHex(0,0.65,0.9);
+ const used=(state?.categories||[]).filter(c=>c.id!==exceptId&&c.color).map(c=>hexToHsv(c.color));
+ const taken=usedCategoryColors(exceptId);let best="#3985d6",bestScore=-1;
+ for(let h=12;h<360;h+=12){const candidate=hsvToHex(h,0.66,0.88);if(taken.has(candidate.toLowerCase()))continue;const hsv=hexToHsv(candidate);const score=used.length?Math.min(...used.map(u=>{const dh=Math.abs(hsv[0]-u[0]);return Math.min(dh,360-dh)+Math.abs(hsv[1]-u[1])*18+Math.abs(hsv[2]-u[2])*12})):Math.abs(hsv[0]-205);if(score>bestScore){best=candidate;bestScore=score}}
+ return best;
 }
 function hexToHsv(hex){
   hex=hex.replace('#','');let r=parseInt(hex.slice(0,2),16)/255,g=parseInt(hex.slice(2,4),16)/255,b=parseInt(hex.slice(4,6),16)/255;
